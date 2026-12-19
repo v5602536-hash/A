@@ -1,0 +1,98 @@
+
+const express = require("express");
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", service: "ASTRA PRO AI" });
+});
+
+const allowedVenues = [
+  "otc", "quotex", "iq", "binodex",
+  "forex", "po_live", "quotex_live"
+];
+
+async function proxy(req, res, endpoint) {
+  const key = process.env.OTCHARTS_API_KEY;
+
+  if (!key) {
+    return res.status(500).json({
+      error: "OTCHARTS_API_KEY is not configured"
+    });
+  }
+
+  const venue = req.query.venue;
+
+  if (!allowedVenues.includes(venue)) {
+    return res.status(400).json({
+      error: "Invalid venue"
+    });
+  }
+
+  try {
+    const url = new URL(
+      "https://otcharts.com/v1/" + endpoint
+    );
+
+    for (const [name, value] of
+      Object.entries(req.query)) {
+      if (typeof value === "string") {
+        url.searchParams.set(name, value);
+      }
+    }
+
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        Accept: "application/json"
+      }
+    });
+
+    const data = await response.json();
+
+    return res.status(response.status).json(data);
+
+  } catch (error) {
+    console.error("OTCharts connection error:", error.message);
+
+    return res.status(502).json({
+      error: "OTCharts connection failed"
+    });
+  }
+}
+
+app.get("/api/otcharts/candles", (req, res) => {
+  return proxy(req, res, "candles");
+});
+
+app.get("/api/otcharts/symbols", (req, res) => {
+  return proxy(req, res, "symbols");
+});
+
+app.get("/api/otcharts/indicators/:id", (req, res) => {
+  const id = req.params.id;
+
+  if (!/^[a-z0-9_-]+$/i.test(id)) {
+    return res.status(400).json({
+      error: "Invalid indicator"
+    });
+  }
+
+  return proxy(req, res, "indicators/" + id);
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`ASTRA server running on port ${PORT}`);
+});
